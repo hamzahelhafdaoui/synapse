@@ -1,0 +1,61 @@
+# Development homeserver for Seal (encrypted Matrix messenger).
+# DO NOT use this config in production.
+
+server_name: "localhost"
+pid_file: /data/homeserver.pid
+public_baseurl: http://localhost:8008/
+
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: true
+    bind_addresses: ['::', '0.0.0.0']
+    resources:
+      - names: [client, federation]
+        compress: false
+
+database:
+  name: psycopg2
+  args:
+    user: synapse
+    password: seal_dev_password
+    dbname: synapse
+    host: db
+    cp_min: 5
+    cp_max: 10
+
+log_config: "/data/localhost.log.config"
+media_store_path: /data/media_store
+registration_shared_secret: "seal-dev-registration-secret-change-me"
+report_stats: false
+macaroon_secret_key: "seal-dev-macaroon-secret-change-me"
+form_secret: "seal-dev-form-secret-change-me"
+signing_key_path: "/data/localhost.signing.key"
+
+# Open registration for local Seal development.
+enable_registration: true
+enable_registration_without_verification: true
+
+# Prefer encrypted rooms for new conversations.
+encryption_enabled_by_default_for_room_type: "all"
+
+suppress_key_server_warning: true
+trusted_key_servers: []
+
+rc_message:
+  per_second: 50
+  burst_count: 100
+rc_registration:
+  per_second: 5
+  burst_count: 20
+rc_login:
+  address:
+    per_second: 5
+    burst_count: 20
+  account:
+    per_second: 5
+    burst_count: 20
+  failed_attempts:
+    per_second: 1
+    burst_count: 5
