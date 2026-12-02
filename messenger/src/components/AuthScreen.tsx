@@ -10,6 +10,8 @@ type Props = {
     username: string
     password: string
     mode: AuthMode
+    recoveryKey?: string
+    displayName?: string
   }) => Promise<void>
 }
 
@@ -20,10 +22,20 @@ export function AuthScreen({ busy, error, onSubmit }: Props) {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_HS)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [recoveryKey, setRecoveryKey] = useState('')
+  const [showAdvanced, setShowAdvanced] = useState(false)
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    await onSubmit({ baseUrl, username: username.trim(), password, mode })
+    await onSubmit({
+      baseUrl,
+      username: username.trim(),
+      password,
+      mode,
+      recoveryKey: recoveryKey.trim() || undefined,
+      displayName: displayName.trim() || undefined,
+    })
   }
 
   return (
@@ -78,6 +90,17 @@ export function AuthScreen({ busy, error, onSubmit }: Props) {
               required
             />
           </label>
+          {mode === 'register' ? (
+            <label>
+              Display name
+              <input
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                autoComplete="nickname"
+                placeholder="Alice"
+              />
+            </label>
+          ) : null}
           <label>
             Password
             <input
@@ -88,6 +111,26 @@ export function AuthScreen({ busy, error, onSubmit }: Props) {
               required
             />
           </label>
+
+          <button
+            type="button"
+            className="ghost-btn advanced-toggle"
+            onClick={() => setShowAdvanced((value) => !value)}
+          >
+            {showAdvanced ? 'Hide recovery options' : 'Have a recovery key?'}
+          </button>
+
+          {showAdvanced ? (
+            <label>
+              Recovery key
+              <textarea
+                value={recoveryKey}
+                onChange={(e) => setRecoveryKey(e.target.value)}
+                placeholder="EsTx … paste to unlock secret storage on this device"
+                rows={3}
+              />
+            </label>
+          ) : null}
 
           {error ? <p className="form-error">{error}</p> : null}
 

@@ -5,7 +5,9 @@ import {
   MatrixEvent,
   MsgType,
   Preset,
+  ReceiptType,
   RoomEvent,
+  RoomMemberEvent,
   SyncState,
   Visibility,
   createClient,
@@ -29,6 +31,8 @@ export type AuthInput = {
   username: string
   password: string
   mode: AuthMode
+  recoveryKey?: string
+  displayName?: string
 }
 
 export type RoomSummary = {
@@ -36,12 +40,17 @@ export type RoomSummary = {
   name: string
   encrypted: boolean
   lastMessage: string
+  lastTs: number
   unread: number
+  membership: string
+  memberCount: number
 }
 
 export type TimelineMessage = {
   id: string
+  eventId: string | null
   sender: string
+  senderName: string
   body: string
   ts: number
   encrypted: boolean
@@ -49,11 +58,22 @@ export type TimelineMessage = {
   mine: boolean
   pending: boolean
   failed: boolean
+  redacted: boolean
 }
+
+export type DeviceCryptoStatus = {
+  deviceId: string | null
+  crossSigningReady: boolean
+  secretStorageReady: boolean
+  keyBackupEnabled: boolean
+  deviceCount: number
+}
+
+export type SyncStatus = 'stopped' | 'prepared' | 'syncing' | 'catchup' | 'error' | 'reconnecting'
 
 let activeClient: MatrixClient | null = null
 
-function normalizeHomeserver(input: string): string {
+export function resolveHomeserverUrl(input: string): string {
   const trimmed = input.trim().replace(/\/+$/, '')
   if (!trimmed) return 'http://localhost:8008'
   if (/^https?:\/\//i.test(trimmed)) return trimmed
@@ -62,6 +82,14 @@ function normalizeHomeserver(input: string): string {
 
 function localpart(userId: string): string {
   return userId.startsWith('@') ? userId.slice(1).split(':')[0] : userId
+}
+
+function displayNameFor(client: MatrixClient, userId: string): string {
+  const roomMemberName = client
+    .getRooms()
+    .map((room) => room.getMember(userId)?.name)
+    .find(Boolean)
+  return roomMemberName || localpart(userId)
 }
 
 async function bootstrapCrypto(client: MatrixClient, password: string): Promise<string | null> {
@@ -143,11 +171,13 @@ async function startPreparedClient(
     const crypto = client.getCrypto()
     if (crypto) {
       await crypto.bootstrapSecretStorage({})
-      await crypto.bootstrapCrossSigning({
-        authUploadDeviceSigningKeys: async (makeRequest) => makeRequest({}),
-      }).catch(() => {
-        // Cross-signing may already be set; continue without blocking chat.
-      })
+      await crypto
+        .bootstrapCrossSigning({
+          authUploadDeviceSigningKeys: async (makeRequest) => makeRequest({}),
+        })
+        .catch(() => {
+          // Cross-signing may already be set; continue without blocking chat.
+        })
     }
   }
 
@@ -162,7 +192,7 @@ async function startPreparedClient(
       }
     }
     client.on(ClientEvent.Sync, onSync)
-    client.startClient({ initialSyncLimit: 30 }).catch(reject)
+    client.startClient({ initialSyncLimit: 40 }).catch(reject)
   })
 
   return { client, recoveryKey }
@@ -172,30 +202,32 @@ export async function authenticate(input: AuthInput): Promise<{
   client: MatrixClient
   recoveryKey: string | null
 }> {
-  const baseUrl = normalizeHomeserver(input.baseUrl)
+  const baseUrl = resolveHomeserverUrl(input.baseUrl)
+  if (input.recoveryKey?.trim()) {
+    saveRecoveryKey(input.recoveryKey.trim())
+  }
+
   const bootstrap = createClient({ baseUrl })
 
-  let login
   if (input.mode === 'register') {
     try {
       await bootstrap.registerRequest({
         username: input.username,
         password: input.password,
         auth: { type: 'm.login.dummy' },
-        initial_device_display_name: 'Seal Web',
+        initial_device_display_name: input.displayName?.trim() || 'Seal Web',
       })
     } catch (error) {
       const status = (error as { httpStatus?: number }).httpStatus
-      // Some servers complete registration via UIA flows; retry login if user exists.
       if (status !== 400 && status !== 401) throw error
     }
   }
 
-  login = await bootstrap.loginRequest({
+  const login = await bootstrap.loginRequest({
     type: 'm.login.password',
     identifier: { type: 'm.id.user', user: input.username },
     password: input.password,
-    initial_device_display_name: 'Seal Web',
+    initial_device_display_name: input.displayName?.trim() || 'Seal Web',
   })
 
   const session: StoredSession = {
@@ -207,7 +239,17 @@ export async function authenticate(input: AuthInput): Promise<{
   saveSession(session)
 
   const client = createClient(buildClientOpts(session, input.password))
-  return startPreparedClient(client, input.password)
+  const started = await startPreparedClient(client, input.password)
+
+  if (input.displayName?.trim()) {
+    try {
+      await started.client.setDisplayName(input.displayName.trim())
+    } catch {
+      // Non-fatal: messaging still works with the Matrix ID.
+    }
+  }
+
+  return started
 }
 
 export async function restoreSession(): Promise<MatrixClient | null> {
@@ -246,24 +288,34 @@ export function listRoomSummaries(client: MatrixClient): RoomSummary[] {
         const type = event.getType()
         return type === EventType.RoomMessage || type === EventType.RoomMessageEncrypted
       })
-      let lastMessage = 'No messages yet'
+      let lastMessage = room.getMyMembership() === 'invite' ? 'Invite pending' : 'No messages yet'
       if (last) {
-        const content = last.getContent()
-        if (typeof content.body === 'string' && content.body) {
-          lastMessage = content.body
-        } else if (last.isDecryptionFailure?.() || last.getType() === EventType.RoomMessageEncrypted) {
-          lastMessage = 'Encrypted message'
+        if (last.isRedacted()) {
+          lastMessage = 'Message removed'
+        } else {
+          const content = last.getClearContent?.() ?? last.getContent()
+          if (typeof content.body === 'string' && content.body) {
+            lastMessage = content.body
+          } else if (
+            last.isDecryptionFailure?.() ||
+            last.getType() === EventType.RoomMessageEncrypted
+          ) {
+            lastMessage = 'Encrypted message'
+          }
         }
       }
       return {
         roomId: room.roomId,
         name: room.name || room.roomId,
-        encrypted: Boolean(client.getCrypto()?.isEncryptionEnabledInRoom?.(room.roomId)),
+        encrypted: false,
         lastMessage,
+        lastTs: last?.getTs() || room.getLastActiveTimestamp() || 0,
         unread: room.getUnreadNotificationCount() || 0,
+        membership: room.getMyMembership() || 'join',
+        memberCount: room.getJoinedMemberCount(),
       }
     })
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .sort((a, b) => b.lastTs - a.lastTs || a.name.localeCompare(b.name))
 }
 
 export async function refreshEncryptionFlags(
@@ -291,14 +343,21 @@ export function readTimeline(client: MatrixClient, roomId: string): TimelineMess
       const type = event.getType()
       return type === EventType.RoomMessage || type === EventType.RoomMessageEncrypted
     })
-    .map((event) => eventToMessage(event, myId))
+    .map((event) => eventToMessage(client, event, myId))
 }
 
-function eventToMessage(event: MatrixEvent, myId: string | null): TimelineMessage {
+function eventToMessage(
+  client: MatrixClient,
+  event: MatrixEvent,
+  myId: string | null,
+): TimelineMessage {
   const content = event.getContent()
   const clear = event.getClearContent?.() ?? content
-  const body =
-    typeof clear?.body === 'string'
+  const sender = event.getSender() || 'unknown'
+  const redacted = event.isRedacted()
+  const body = redacted
+    ? 'Message removed'
+    : typeof clear?.body === 'string'
       ? clear.body
       : event.isDecryptionFailure?.()
         ? 'Unable to decrypt'
@@ -307,16 +366,19 @@ function eventToMessage(event: MatrixEvent, myId: string | null): TimelineMessag
           : ''
   return {
     id: event.getId() || `${event.getTxnId()}-${event.getTs()}`,
-    sender: event.getSender() || 'unknown',
+    eventId: event.getId() || null,
+    sender,
+    senderName: displayNameFor(client, sender),
     body,
     ts: event.getTs(),
     encrypted:
       event.getType() === EventType.RoomMessageEncrypted ||
       Boolean(event.getWireContent?.()?.algorithm),
     decrypted: event.getType() === EventType.RoomMessage || Boolean(clear?.body),
-    mine: event.getSender() === myId,
+    mine: sender === myId,
     pending: event.status === 'sending' || event.isSending?.() === true,
     failed: event.status === 'not_sent',
+    redacted,
   }
 }
 
@@ -329,6 +391,14 @@ export async function sendPlainMessage(
     msgtype: MsgType.Text,
     body,
   })
+}
+
+export async function redactMessage(
+  client: MatrixClient,
+  roomId: string,
+  eventId: string,
+): Promise<void> {
+  await client.redactEvent(roomId, eventId)
 }
 
 export async function createEncryptedDirectMessage(
@@ -383,6 +453,119 @@ export async function acceptInvite(client: MatrixClient, roomId: string): Promis
   await client.joinRoom(roomId)
 }
 
+export async function joinRoomById(client: MatrixClient, roomIdOrAlias: string): Promise<string> {
+  const room = await client.joinRoom(roomIdOrAlias.trim())
+  return room.roomId
+}
+
+export async function leaveRoom(client: MatrixClient, roomId: string): Promise<void> {
+  await client.leave(roomId)
+}
+
+export async function inviteUser(
+  client: MatrixClient,
+  roomId: string,
+  userId: string,
+): Promise<void> {
+  const invitee = userId.includes(':') ? userId : `@${localpart(userId)}:${client.getDomain()}`
+  await client.invite(roomId, invitee)
+}
+
+export async function sendTyping(
+  client: MatrixClient,
+  roomId: string,
+  typing: boolean,
+): Promise<void> {
+  await client.sendTyping(roomId, typing, typing ? 8000 : 0)
+}
+
+export function getTypingUsers(client: MatrixClient, roomId: string): string[] {
+  const room = client.getRoom(roomId)
+  if (!room) return []
+  const myId = client.getUserId()
+  return room
+    .getJoinedMembers()
+    .filter((member) => member.typing && member.userId !== myId)
+    .map((member) => member.name || localpart(member.userId))
+}
+
+export async function markRoomRead(client: MatrixClient, roomId: string): Promise<void> {
+  const room = client.getRoom(roomId)
+  if (!room) return
+  const events = room.getLiveTimeline().getEvents()
+  const last = [...events].reverse().find((event) => event.getId())
+  if (!last?.getId()) return
+  await client.sendReadReceipt(last, ReceiptType.Read)
+}
+
+export function getRoomMembers(client: MatrixClient, roomId: string): string[] {
+  const room = client.getRoom(roomId)
+  if (!room) return []
+  return room.getJoinedMembers().map((member) => member.name || member.userId)
+}
+
+export async function getDeviceCryptoStatus(client: MatrixClient): Promise<DeviceCryptoStatus> {
+  const crypto = client.getCrypto()
+  const userId = client.getUserId()
+  let crossSigningReady = false
+  let secretStorageReady = false
+  let keyBackupEnabled = false
+  let deviceCount = 1
+
+  if (crypto) {
+    try {
+      const status = await crypto.getCrossSigningStatus()
+      crossSigningReady = Boolean(status.privateKeysInSecretStorage || status.publicKeysOnDevice)
+    } catch {
+      crossSigningReady = false
+    }
+    try {
+      secretStorageReady = await crypto.isSecretStorageReady()
+    } catch {
+      secretStorageReady = Boolean(loadRecoveryKey())
+    }
+    try {
+      keyBackupEnabled = (await crypto.checkKeyBackupAndEnable()) !== null
+    } catch {
+      keyBackupEnabled = false
+    }
+    if (userId) {
+      try {
+        const devices = await crypto.getUserDeviceInfo([userId])
+        deviceCount = devices.get(userId)?.size || 1
+      } catch {
+        deviceCount = 1
+      }
+    }
+  }
+
+  return {
+    deviceId: client.getDeviceId(),
+    crossSigningReady,
+    secretStorageReady,
+    keyBackupEnabled,
+    deviceCount,
+  }
+}
+
+export function mapSyncState(state: SyncState | null): SyncStatus {
+  switch (state) {
+    case SyncState.Prepared:
+      return 'prepared'
+    case SyncState.Syncing:
+      return 'syncing'
+    case SyncState.Catchup:
+      return 'catchup'
+    case SyncState.Error:
+      return 'error'
+    case SyncState.Reconnecting:
+      return 'reconnecting'
+    case SyncState.Stopped:
+    default:
+      return 'stopped'
+  }
+}
+
 export function subscribeRoomUpdates(
   client: MatrixClient,
   onChange: () => void,
@@ -392,10 +575,24 @@ export function subscribeRoomUpdates(
   client.on(RoomEvent.Timeline, handler)
   client.on(RoomEvent.Name, handler)
   client.on(RoomEvent.MyMembership, handler)
+  client.on(RoomEvent.Receipt, handler)
+  client.on(RoomMemberEvent.Typing, handler)
   return () => {
     client.removeListener(ClientEvent.Sync, handler)
     client.removeListener(RoomEvent.Timeline, handler)
     client.removeListener(RoomEvent.Name, handler)
     client.removeListener(RoomEvent.MyMembership, handler)
+    client.removeListener(RoomEvent.Receipt, handler)
+    client.removeListener(RoomMemberEvent.Typing, handler)
   }
+}
+
+export function subscribeSyncStatus(
+  client: MatrixClient,
+  onChange: (status: SyncStatus) => void,
+): () => void {
+  const handler = (state: SyncState) => onChange(mapSyncState(state))
+  client.on(ClientEvent.Sync, handler)
+  onChange(mapSyncState(client.getSyncState()))
+  return () => client.removeListener(ClientEvent.Sync, handler)
 }

@@ -4,13 +4,18 @@ Seal is a browser Matrix client with **Megolm end-to-end encryption** via
 `matrix-js-sdk` Rust crypto. It talks to any Matrix homeserver (including the
 Synapse instance in this repository).
 
-## What you get
+## Features
 
 - Login / registration against a configurable homeserver
+- Recovery-key bootstrap + import on sign-in
 - Rust crypto (`initRustCrypto`) with IndexedDB key storage
-- Secret storage + cross-signing bootstrap on first sign-in
+- Secret storage, cross-signing, and key backup bootstrap
 - Encrypted DMs and rooms (`m.megolm.v1.aes-sha2`)
-- Local Synapse docker stack with encryption-by-default
+- Join by room ID/alias, invite members, leave rooms
+- Typing indicators, read receipts, message redact
+- Sync + crypto status in the sidebar
+- Room search and unread/invite badges
+- Local Synapse docker / script stack with encryption-by-default
 
 ## Quick start (client)
 
@@ -23,7 +28,16 @@ npm run dev
 Open `http://127.0.0.1:5173`. Default homeserver: `http://localhost:8008`
 (override with `VITE_HOMESERVER_URL`).
 
-## Local Synapse
+### One-command local stack
+
+```bash
+cd messenger
+npm run stack
+```
+
+This boots a local Synapse (SQLite) on `:8008` if needed, then starts Vite.
+
+## Local Synapse (Docker)
 
 ```bash
 cd messenger
@@ -40,19 +54,19 @@ docker compose run --rm synapse generate
 docker compose up -d
 ```
 
-Create two accounts in Seal, start an encrypted DM, and confirm the gold lock
-indicator plus the “Megolm end-to-end encryption on” status.
-
 ## Scripts
 
-| Command        | Purpose                |
-| -------------- | ---------------------- |
-| `npm run dev`  | Vite dev server        |
-| `npm run build`| Typecheck + production |
-| `npm run preview` | Serve the build     |
+| Command            | Purpose                         |
+| ------------------ | ------------------------------- |
+| `npm run dev`      | Vite dev server                 |
+| `npm run build`    | Typecheck + production build    |
+| `npm run preview`  | Serve the production build      |
+| `npm run smoke:e2ee` | Two-user encrypt/decrypt check |
+| `npm run stack`    | Local Synapse + Vite            |
 
 ## Notes
 
 - Matrix E2EE is **client-side**. Synapse stores ciphertext only.
 - Save the recovery key Seal shows after first crypto bootstrap.
 - The COOP/COEP headers in Vite are required for the crypto WASM module.
+- Dev proxy forwards `/_matrix` and `/_synapse` to the homeserver when useful.

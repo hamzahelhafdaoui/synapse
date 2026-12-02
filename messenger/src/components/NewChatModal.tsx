@@ -1,18 +1,46 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 
-type Mode = 'dm' | 'room'
+export type ModalMode = 'dm' | 'room' | 'join'
 
 type Props = {
-  mode: Mode
+  mode: ModalMode
   busy: boolean
   error: string | null
   onClose: () => void
   onSubmit: (value: string) => Promise<void>
 }
 
+const COPY: Record<
+  ModalMode,
+  { title: string; help: string; label: string; placeholder: string; cta: string }
+> = {
+  dm: {
+    title: 'Start encrypted DM',
+    help: 'Invite a Matrix user ID. Seal enables Megolm encryption automatically.',
+    label: 'User ID',
+    placeholder: '@friend:localhost',
+    cta: 'Create',
+  },
+  room: {
+    title: 'Create encrypted room',
+    help: 'Name the room. Encryption is turned on before the first message.',
+    label: 'Room name',
+    placeholder: 'Project sealed chat',
+    cta: 'Create',
+  },
+  join: {
+    title: 'Join a room',
+    help: 'Paste a room ID or alias. Encryption follows the room settings.',
+    label: 'Room ID or alias',
+    placeholder: '!abc:localhost or #room:localhost',
+    cta: 'Join',
+  },
+}
+
 export function NewChatModal({ mode, busy, error, onClose, onSubmit }: Props) {
   const [value, setValue] = useState('')
+  const copy = COPY[mode]
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -28,21 +56,15 @@ export function NewChatModal({ mode, busy, error, onClose, onSubmit }: Props) {
         aria-labelledby="new-chat-title"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 id="new-chat-title">
-          {mode === 'dm' ? 'Start encrypted DM' : 'Create encrypted room'}
-        </h2>
-        <p>
-          {mode === 'dm'
-            ? 'Invite a Matrix user ID. Seal enables Megolm encryption automatically.'
-            : 'Name the room. Encryption is turned on before the first message.'}
-        </p>
+        <h2 id="new-chat-title">{copy.title}</h2>
+        <p>{copy.help}</p>
         <form onSubmit={handleSubmit}>
           <label>
-            {mode === 'dm' ? 'User ID' : 'Room name'}
+            {copy.label}
             <input
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder={mode === 'dm' ? '@friend:localhost' : 'Project sealed chat'}
+              placeholder={copy.placeholder}
               required
               autoFocus
             />
@@ -53,7 +75,7 @@ export function NewChatModal({ mode, busy, error, onClose, onSubmit }: Props) {
               Cancel
             </button>
             <button type="submit" className="primary-cta" disabled={busy || !value.trim()}>
-              {busy ? 'Creating…' : 'Create'}
+              {busy ? 'Working…' : copy.cta}
             </button>
           </div>
         </form>

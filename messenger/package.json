@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "smoke:e2ee": "node scripts/e2ee-smoke.mjs"
+    "smoke:e2ee": "node scripts/e2ee-smoke.mjs",
+    "stack": "bash scripts/dev-stack.sh"
   },
   "dependencies": {
     "@fontsource/fraunces": "^5.3.0",

@@ -1,16 +1,15 @@
 import { useMemo, useState } from 'react'
 import { AuthScreen } from './components/AuthScreen'
 import { ChatView } from './components/ChatView'
-import { NewChatModal } from './components/NewChatModal'
+import { NewChatModal, type ModalMode } from './components/NewChatModal'
 import { RecoveryBanner } from './components/RecoveryBanner'
 import { RoomList } from './components/RoomList'
 import { useMatrix } from './hooks/useMatrix'
 import {
   createEncryptedDirectMessage,
   createEncryptedRoom,
+  joinRoomById,
 } from './matrix/client'
-
-type ModalMode = 'dm' | 'room' | null
 
 export default function App() {
   const {
@@ -20,13 +19,15 @@ export default function App() {
     error,
     recoveryKey,
     busy,
+    syncStatus,
+    cryptoStatus,
     signIn,
     signOut,
     clearRecoveryKeyBanner,
   } = useMatrix()
 
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null)
-  const [modal, setModal] = useState<ModalMode>(null)
+  const [modal, setModal] = useState<ModalMode | null>(null)
   const [modalBusy, setModalBusy] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
 
@@ -48,19 +49,19 @@ export default function App() {
     return <AuthScreen busy={busy} error={error} onSubmit={signIn} />
   }
 
-  async function handleCreate(value: string) {
+  async function handleModalSubmit(value: string) {
     if (!client || !modal) return
     setModalBusy(true)
     setModalError(null)
     try {
-      const roomId =
-        modal === 'dm'
-          ? await createEncryptedDirectMessage(client, value)
-          : await createEncryptedRoom(client, value)
+      let roomId = ''
+      if (modal === 'dm') roomId = await createEncryptedDirectMessage(client, value)
+      else if (modal === 'room') roomId = await createEncryptedRoom(client, value)
+      else roomId = await joinRoomById(client, value)
       setSelectedRoomId(roomId)
       setModal(null)
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Could not create room')
+      setModalError(err instanceof Error ? err.message : 'Could not complete that action')
     } finally {
       setModalBusy(false)
     }
@@ -76,6 +77,8 @@ export default function App() {
           rooms={rooms}
           selectedRoomId={selectedRoomId}
           userId={client.getUserId()}
+          syncStatus={syncStatus}
+          cryptoStatus={cryptoStatus}
           onSelect={setSelectedRoomId}
           onNewDm={() => {
             setModalError(null)
@@ -85,9 +88,20 @@ export default function App() {
             setModalError(null)
             setModal('room')
           }}
+          onJoinRoom={() => {
+            setModalError(null)
+            setModal('join')
+          }}
           onSignOut={() => void signOut()}
         />
-        <ChatView client={client} roomId={selectedRoomId} encrypted={selectedEncrypted} />
+        <ChatView
+          client={client}
+          roomId={selectedRoomId}
+          encrypted={selectedEncrypted}
+          onLeftRoom={(roomId) => {
+            if (selectedRoomId === roomId) setSelectedRoomId(null)
+          }}
+        />
       </div>
 
       {modal ? (
@@ -96,7 +110,7 @@ export default function App() {
           busy={modalBusy}
           error={modalError}
           onClose={() => setModal(null)}
-          onSubmit={handleCreate}
+          onSubmit={handleModalSubmit}
         />
       ) : null}
     </div>

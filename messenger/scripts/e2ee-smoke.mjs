@@ -61,6 +61,23 @@ async function startClient(login) {
   return client
 }
 
+function latestBody(client, roomId) {
+  const events = client
+    .getRoom(roomId)
+    .getLiveTimeline()
+    .getEvents()
+    .filter((e) => {
+      const t = e.getType()
+      return t === EventType.RoomMessage || t === EventType.RoomMessageEncrypted
+    })
+  const last = events.at(-1)
+  return {
+    type: last?.getType() || null,
+    body: last?.getClearContent()?.body || last?.getContent()?.body || null,
+    failure: last?.isDecryptionFailure?.() ?? false,
+  }
+}
+
 const alice = await startClient(await register(`alice_${suffix}`, 'alice-pass-123'))
 const bob = await startClient(await register(`bob_${suffix}`, 'bob-pass-123'))
 
@@ -84,27 +101,34 @@ await new Promise((r) => setTimeout(r, 1500))
 const encrypted = await alice.getCrypto().isEncryptionEnabledInRoom(roomId)
 await alice.sendMessage(roomId, { msgtype: MsgType.Text, body: 'sealed hello from alice' })
 await new Promise((r) => setTimeout(r, 2500))
+const bobSees = latestBody(bob, roomId)
 
-const events = bob
-  .getRoom(roomId)
-  .getLiveTimeline()
-  .getEvents()
-  .filter((e) => {
-    const t = e.getType()
-    return t === EventType.RoomMessage || t === EventType.RoomMessageEncrypted
-  })
-const last = events.at(-1)
-const body = last?.getClearContent()?.body || last?.getContent()?.body || null
+await bob.sendMessage(roomId, { msgtype: MsgType.Text, body: 'sealed reply from bob' })
+await new Promise((r) => setTimeout(r, 2500))
+const aliceSees = latestBody(alice, roomId)
+
+await alice.sendTyping(roomId, true, 4000)
+await new Promise((r) => setTimeout(r, 800))
+const typing = bob.getRoom(roomId).getJoinedMembers().some((m) => m.userId === alice.getUserId() && m.typing)
+await alice.sendTyping(roomId, false, 0)
 
 const result = {
   roomId,
   encrypted,
-  lastType: last?.getType(),
-  body,
-  decryptionFailure: last?.isDecryptionFailure?.() ?? false,
+  aliceToBob: bobSees,
+  bobToAlice: aliceSees,
+  typingObserved: typing,
 }
 console.log(JSON.stringify(result, null, 2))
 
 alice.stopClient()
 bob.stopClient()
-process.exit(encrypted && body === 'sealed hello from alice' ? 0 : 1)
+
+const ok =
+  encrypted &&
+  bobSees.body === 'sealed hello from alice' &&
+  aliceSees.body === 'sealed reply from bob' &&
+  !bobSees.failure &&
+  !aliceSees.failure
+
+process.exit(ok ? 0 : 1)
