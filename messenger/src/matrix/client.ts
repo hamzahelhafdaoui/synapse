@@ -278,37 +278,42 @@ export function getActiveClient(): MatrixClient | null {
   return activeClient
 }
 
+function isMessageLike(event: MatrixEvent): boolean {
+  const type = event.getType()
+  return type === EventType.RoomMessage || type === EventType.RoomMessageEncrypted
+}
+
+function previewForEvent(event: MatrixEvent | undefined, fallback: string): string {
+  if (!event) return fallback
+  if (event.isRedacted()) return 'Message removed'
+  const content = event.getClearContent?.() ?? event.getContent()
+  if (typeof content.body === 'string' && content.body) return content.body
+  if (event.isDecryptionFailure?.() || event.getType() === EventType.RoomMessageEncrypted) {
+    return 'Encrypted message'
+  }
+  return fallback
+}
+
 export function listRoomSummaries(client: MatrixClient): RoomSummary[] {
   return client
     .getRooms()
     .filter((room) => room.getMyMembership() === 'join' || room.getMyMembership() === 'invite')
     .map((room) => {
       const timeline = room.getLiveTimeline().getEvents()
-      const last = [...timeline].reverse().find((event) => {
-        const type = event.getType()
-        return type === EventType.RoomMessage || type === EventType.RoomMessageEncrypted
-      })
-      let lastMessage = room.getMyMembership() === 'invite' ? 'Invite pending' : 'No messages yet'
-      if (last) {
-        if (last.isRedacted()) {
-          lastMessage = 'Message removed'
-        } else {
-          const content = last.getClearContent?.() ?? last.getContent()
-          if (typeof content.body === 'string' && content.body) {
-            lastMessage = content.body
-          } else if (
-            last.isDecryptionFailure?.() ||
-            last.getType() === EventType.RoomMessageEncrypted
-          ) {
-            lastMessage = 'Encrypted message'
-          }
-        }
+      let pending: MatrixEvent[] = []
+      try {
+        pending = room.getPendingEvents()
+      } catch {
+        pending = []
       }
+      const last = [...timeline, ...pending].reverse().find(isMessageLike)
+      const fallback =
+        room.getMyMembership() === 'invite' ? 'Invite pending' : 'No messages yet'
       return {
         roomId: room.roomId,
         name: room.name || room.roomId,
         encrypted: false,
-        lastMessage,
+        lastMessage: previewForEvent(last, fallback),
         lastTs: last?.getTs() || room.getLastActiveTimestamp() || 0,
         unread: room.getUnreadNotificationCount() || 0,
         membership: room.getMyMembership() || 'join',
@@ -576,6 +581,7 @@ export function subscribeRoomUpdates(
   client.on(RoomEvent.Name, handler)
   client.on(RoomEvent.MyMembership, handler)
   client.on(RoomEvent.Receipt, handler)
+  client.on(RoomEvent.LocalEchoUpdated, handler)
   client.on(RoomMemberEvent.Typing, handler)
   return () => {
     client.removeListener(ClientEvent.Sync, handler)
@@ -583,6 +589,7 @@ export function subscribeRoomUpdates(
     client.removeListener(RoomEvent.Name, handler)
     client.removeListener(RoomEvent.MyMembership, handler)
     client.removeListener(RoomEvent.Receipt, handler)
+    client.removeListener(RoomEvent.LocalEchoUpdated, handler)
     client.removeListener(RoomMemberEvent.Typing, handler)
   }
 }
