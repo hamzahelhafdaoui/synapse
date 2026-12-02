@@ -1,72 +1,27 @@
-# Seal — Encrypted Matrix messaging
+# Groundwork Matrix homeserver (Synapse)
 
-Seal is a browser Matrix client with **Megolm end-to-end encryption** via
-`matrix-js-sdk` Rust crypto. It talks to any Matrix homeserver (including the
-Synapse instance in this repository).
+This folder is **not** a separate messaging app. It is a local/dev Synapse
+homeserver package for **Groundwork** encrypted DMs.
 
-## Features
+Groundwork’s DM UI lives in the Groundwork app (`praxis`) at `/messages/client`.
+Synapse only stores Matrix ciphertext and metadata.
 
-- Login / registration against a configurable homeserver
-- Recovery-key bootstrap + import on sign-in
-- Rust crypto (`initRustCrypto`) with IndexedDB key storage
-- Secret storage, cross-signing, and key backup bootstrap
-- Encrypted DMs and rooms (`m.megolm.v1.aes-sha2`)
-- Join by room ID/alias, invite members, leave rooms
-- Typing indicators, read receipts, message redact
-- Sync + crypto status in the sidebar
-- Room search and unread/invite badges
-- Local Synapse docker / script stack with encryption-by-default
-
-## Quick start (client)
-
-```bash
-cd messenger
-npm install
-npm run dev
-```
-
-Open `http://127.0.0.1:5173`. Default homeserver: `http://localhost:8008`
-(override with `VITE_HOMESERVER_URL`).
-
-### One-command local stack
-
-```bash
-cd messenger
-npm run stack
-```
-
-This boots a local Synapse (SQLite) on `:8008` if needed, then starts Vite.
-
-## Local Synapse (Docker)
+## Run
 
 ```bash
 cd messenger
 docker compose up -d
 ```
 
-First boot generates signing material under `synapse-data/` if missing. If
-Synapse complains about a missing signing key:
+Homeserver client API: `http://localhost:8008`
+
+Point Groundwork at it:
 
 ```bash
-docker compose run --rm synapse generate
-# then re-apply encryption_enabled_by_default_for_room_type: "all"
-# and enable_registration settings from synapse-data/homeserver.yaml
-docker compose up -d
+MATRIX_HOMESERVER_URL=http://127.0.0.1:8008
+MATRIX_SERVER_NAME=localhost
+# optional but recommended for account provisioning:
+MATRIX_ADMIN_TOKEN=...
 ```
 
-## Scripts
-
-| Command            | Purpose                         |
-| ------------------ | ------------------------------- |
-| `npm run dev`      | Vite dev server                 |
-| `npm run build`    | Typecheck + production build    |
-| `npm run preview`  | Serve the production build      |
-| `npm run smoke:e2ee` | Two-user encrypt/decrypt check |
-| `npm run stack`    | Local Synapse + Vite            |
-
-## Notes
-
-- Matrix E2EE is **client-side**. Synapse stores ciphertext only.
-- Save the recovery key Seal shows after first crypto bootstrap.
-- The COOP/COEP headers in Vite are required for the crypto WASM module.
-- Dev proxy forwards `/_matrix` and `/_synapse` to the homeserver when useful.
+Registration is open in this development config. Do not use it in production.
