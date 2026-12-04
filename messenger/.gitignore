@@ -1,0 +1,12 @@
+node_modules
+dist
+.DS_Store
+*.local
+.env
+synapse-data/media_store
+synapse-data/*.log
+synapse-data/homeserver.pid
+synapse-data/*.signing.key
+synapse-data/*.signing.key.*
+!synapse-data/homeserver.yaml
+!synapse-data/localhost.log.config
